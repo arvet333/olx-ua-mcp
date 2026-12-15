@@ -1,10 +1,17 @@
 [project]
-name = "olx-mcp"
+name = "olx-ua-mcp"
 version = "0.1.0"
 description = "OLX.ua offers client: library, CLI and MCP server"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 license = { text = "MIT" }
+keywords = ["olx", "olx.ua", "mcp", "model-context-protocol", "scraper", "cli"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Topic :: Utilities",
+]
 dependencies = [
     "httpx>=0.27",
     "pydantic>=2.7",
@@ -15,6 +22,7 @@ dependencies = [
 [project.scripts]
 olx = "olxscraper.cli:main"
 olx-mcp = "olxscraper.mcp_server:main"
+olx-ua-mcp = "olxscraper.mcp_server:main"
 
 [dependency-groups]
 dev = [
