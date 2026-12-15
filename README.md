@@ -1,6 +1,8 @@
 # olx-mcp
 
-OLX.ua offers client: **library**, **CLI** and **MCP server**. PyPI package: **`olx-ua-mcp`**.
+[![PyPI](https://img.shields.io/pypi/v/olx-ua-mcp)](https://pypi.org/project/olx-ua-mcp/)
+
+OLX.ua offers client: **library**, **CLI** and **MCP server**. PyPI package: **[`olx-ua-mcp`](https://pypi.org/project/olx-ua-mcp/)**.
 
 Primary backend is OLX's internal mobile REST API (rich JSON, one request = full ads);
 an HTML parser is the resilience fallback. No seller phones are ever fetched.
@@ -15,7 +17,8 @@ olx search "монітор LCD" --limit 10
 MCP clients need no install at all — `uvx olx-ua-mcp` fetches and runs the server
 in one shot (configs below).
 
-Until v1.0.0 lands on PyPI, use the git form instead: `uvx --from git+https://github.com/maxkondor/olx-ua-mcp olx-ua-mcp`.
+Live on PyPI: <https://pypi.org/project/olx-ua-mcp/> (release notes: <https://github.com/maxkondor/olx-ua-mcp/releases>).
+To run straight from the latest (unreleased) `main`: `uvx --from git+https://github.com/maxkondor/olx-ua-mcp olx-ua-mcp`.
 
 ## Development
 

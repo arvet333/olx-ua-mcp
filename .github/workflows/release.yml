@@ -42,3 +42,5 @@ jobs:
           name: dist
           path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true              # re-pushed tags: 1.0.0 files already on PyPI -> no-op, not a failure
