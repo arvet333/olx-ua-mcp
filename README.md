@@ -15,7 +15,7 @@ olx search "монітор LCD" --limit 10
 MCP clients need no install at all — `uvx olx-ua-mcp` fetches and runs the server
 in one shot (configs below).
 
-Until v0.1.0 lands on PyPI, use the git form instead: `uvx --from git+https://github.com/OWNER/olx-mcp olx-ua-mcp`.
+Until v1.0.0 lands on PyPI, use the git form instead: `uvx --from git+https://github.com/maxkondor/olx-ua-mcp olx-ua-mcp`.
 
 ## Development
 
@@ -29,9 +29,9 @@ uv run olx watch check gpu     # only never-seen ads (SQLite dedup)
 uv run python scripts/smoke_mcp.py
 ```
 
-Release: `git tag v0.1.0 && git push --tags` → GitHub Action builds with `uv build`, then:
+Release: `git tag v1.0.0 && git push --tags` → GitHub Action builds with `uv build`, then:
 attaches sdist+wheel to the **GitHub Release** (install with
-`uv tool install "olx-ua-mcp @ https://github.com/OWNER/olx-mcp/releases/download/v0.1.0/olx_ua_mcp-0.1.0-py3-none-any.whl"`),
+`uv tool install "olx-ua-mcp @ https://github.com/maxkondor/olx-ua-mcp/releases/download/v1.0.0/olx_ua_mcp-1.0.0-py3-none-any.whl"`),
 and publishes to **PyPI** via [trusted publishing](https://docs.pypi.org/trusted-publishers/)
 (no token): create the `pypi` environment in repo settings and add a pending publisher
 for `olx-ua-mcp` on PyPI.
