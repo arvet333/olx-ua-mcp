@@ -8,10 +8,25 @@ import logging
 from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from .backends.base import OlxError
 from .models import SearchFilters
 from .service import OlxService
+
+
+def _guard():
+    """context manager: translate client errors into MCP ToolError with actionable text"""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def ctx():
+        try:
+            yield
+        except OlxError as exc:
+            raise ToolError(str(exc)) from exc
+    return ctx()
 
 logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")  # -> stderr
 
@@ -33,7 +48,8 @@ def service() -> OlxService:
 @mcp.tool()
 async def olx_categories() -> list[dict]:
     """List top-level OLX.ua categories (id + name). Start here for category searches."""
-    return [c.model_dump() for c in await service().categories()]
+    with _guard():
+        return [c.model_dump() for c in await service().categories()]
 
 
 @mcp.tool()
@@ -49,7 +65,8 @@ async def olx_search(
     """Search OLX.ua offers. Returns compact ads (id, title, price, city, url) without seller names."""
     filters = SearchFilters(query=query, category_id=category_id, city_id=city_id,
                             price_from=price_from, price_to=price_to, sort=sort)
-    ads = await service().search(filters, limit)
+    with _guard():
+        ads = await service().search(filters, limit)
     return [a.model_dump(mode="json", exclude={"seller", "description", "params", "photos"})
             if hasattr(a, "seller") else a.model_dump(mode="json")
             for a in ads]
@@ -60,9 +77,9 @@ async def olx_ad(
     id_or_url: Annotated[str, Field(description="Numeric ad id or full OLX ad URL")],
 ) -> dict:
     """Full details of one ad: description, params, photos, delivery. Seller name is hidden."""
-    ad = await service().ad(id_or_url)
-    data = ad.model_dump(mode="json", exclude={"seller"})
-    return data
+    with _guard():
+        ad = await service().ad(id_or_url)
+    return ad.model_dump(mode="json", exclude={"seller"})
 
 
 @mcp.tool()
@@ -84,7 +101,9 @@ async def olx_watch_check(
     name: Annotated[str, Field(description="Watch name created by olx_watch_add")],
 ) -> list[dict]:
     """Re-run a saved watch; returns ONLY ads never seen before (dedup via SQLite)."""
-    return [a.model_dump(mode="json", exclude={"seller"}) for a in await service().check_watch(name)]
+    with _guard():
+        ads = await service().check_watch(name)
+    return [a.model_dump(mode="json", exclude={"seller"}) for a in ads]
 
 
 @mcp.tool()
