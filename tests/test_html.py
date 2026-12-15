@@ -18,6 +18,8 @@ def test_categories_from_home_fixture(backend, fixtures_dir):
     by_id = {c.id: c for c in cats}
     assert 36 in by_id and by_id[36].name == "Дитячий світ"
     assert all(c.name and c.name != "N/A" and c.id > 0 for c in cats)
+    assert len({c.id for c in cats}) == len(cats), "no duplicate ids (promo links leak)"
+    assert all("utm_" not in (c.slug or "") for c in cats)
 
 
 def test_listing_cards_from_category_fixture(backend, fixtures_dir):

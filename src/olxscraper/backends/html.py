@@ -44,8 +44,9 @@ class HtmlBackend:
             slug = link.get("data-path") or ""
             cid = re.sub(r"\D", "", link.get("data-cy") or link.get("data-testid") or "")
             href = link.get("href") or ""
-            # skip promo/external links (business.olx.ua etc.) and entries without a numeric id
-            if not (name_el and cid.isdigit() and int(cid) > 0 and href.startswith("/")):
+            # skip promo/external links (business.olx.ua, utm campaigns) and id-less entries
+            if not (name_el and cid.isdigit() and int(cid) > 0
+                    and href.startswith("/") and "utm_" not in href):
                 continue
             cats.append(Category(id=int(cid), name=name_el.get_text(strip=True), slug=slug or None))
         return cats
