@@ -85,6 +85,21 @@ async def test_not_found_maps_to_error():
 
 
 @pytest.mark.asyncio
+async def test_403_is_not_retried():
+    state = {"n": 0}
+    def handler(req):
+        state["n"] += 1
+        return httpx.Response(403)
+    async with make_client(handler) as client:
+        rc = RestClient(Config(), client=client)
+        rt = RetryTransport(is_transient=lambda e: isinstance(e, BlockedError) and e.status == 429,
+                            sleep=make_sleep(FakeClock()))
+        with pytest.raises(BlockedError) as ei:
+            await rt.run(rc.search, SearchFilters(query="x"), 5)
+    assert state["n"] == 1 and ei.value.status == 403
+
+
+@pytest.mark.asyncio
 async def test_retry_recovers_after_blocked():
     state = {"n": 0}
     def handler(req):

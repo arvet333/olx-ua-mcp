@@ -18,7 +18,10 @@ _DEFAULT_DB = Path.home() / ".local" / "share" / "olx-mcp" / "olx.sqlite3"
 
 def _is_transient(exc: Exception) -> bool:
     from .backends.base import BlockedError
-    return isinstance(exc, BlockedError)
+    if not isinstance(exc, BlockedError):
+        return False
+    # 403 = IP ban: retrying only deepens it. 429/5xx = wait and retry.
+    return exc.status == 429
 
 
 class OlxService:

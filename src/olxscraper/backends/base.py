@@ -11,7 +11,11 @@ class OlxError(Exception):
 
 
 class BlockedError(OlxError):
-    """OLX refused the request (403/429 after retries) — try another backend."""
+    """OLX refused the request. status=403 => do NOT retry (extends the ban);
+    status=429 => transient, retry with backoff."""
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 class NotFoundError(OlxError):

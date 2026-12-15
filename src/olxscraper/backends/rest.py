@@ -31,7 +31,7 @@ class RestClient:
         except httpx.TransportError as exc:
             raise OlxError(f"transport error: {exc}") from exc
         if resp.status_code in (401, 403, 429):
-            raise BlockedError(f"HTTP {resp.status_code} from {url}")
+            raise BlockedError(f"HTTP {resp.status_code} from {url}", status=resp.status_code)
         if resp.status_code == 404:
             raise NotFoundError(url)
         resp.raise_for_status()
