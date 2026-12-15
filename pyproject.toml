@@ -1,6 +1,6 @@
 [project]
 name = "olx-ua-mcp"
-version = "1.0.2"
+version = "1.0.3"
 description = "OLX.ua offers client: library, CLI and MCP server"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -9,6 +9,11 @@ keywords = ["olx", "olx.ua", "mcp", "model-context-protocol", "scraper", "cli"]
 urls = { Homepage = "https://github.com/maxkondor/olx-ua-mcp", Repository = "https://github.com/maxkondor/olx-ua-mcp" }
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Topic :: Utilities",
