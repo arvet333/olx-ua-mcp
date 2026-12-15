@@ -44,7 +44,43 @@ for `olx-ua-mcp` on PyPI.
 stdio; tools: `olx_categories`, `olx_search`, `olx_ad`, `olx_watch_add`, `olx_watch_check`, `olx_watch_list`.
 Requires [uv](https://docs.astral.sh/uv/); first run downloads the package, then it is cached.
 
-OpenCode (`~/.config/opencode/opencode.json`):
+The launch command is the same everywhere: `uvx olx-ua-mcp`. Client-specific snippets:
+
+<details>
+<summary><b>Claude Code</b></summary>
+
+One command, user-wide:
+
+```shell
+claude mcp add --scope user olx -- uvx olx-ua-mcp
+```
+
+Or per-project — `.mcp.json` in the repo root (gets shared with teammates):
+
+```json
+{ "mcpServers": { "olx": { "command": "uvx", "args": ["olx-ua-mcp"] } } }
+```
+
+Verify with `claude mcp list`, remove with `claude mcp remove olx`.
+</details>
+
+<details>
+<summary><b>Claude Desktop</b></summary>
+
+`claude_desktop_config.json`:
+
+```json
+{ "mcpServers": { "olx": { "command": "uvx", "args": ["olx-ua-mcp"] } } }
+```
+
+Restart the app to pick it up.
+</details>
+
+<details>
+<summary><b>OpenCode</b></summary>
+
+`~/.config/opencode/opencode.json`:
+
 ```json
 {
   "mcp": {
@@ -56,13 +92,13 @@ OpenCode (`~/.config/opencode/opencode.json`):
   }
 }
 ```
+</details>
 
-Claude Desktop (`claude_desktop_config.json`):
-```json
-{ "mcpServers": { "olx": { "command": "uvx", "args": ["olx-ua-mcp"] } } }
-```
+<details>
+<summary><b>Hermes Agent</b> (Nous Research)</summary>
 
-Hermes Agent (Nous Research) — `~/.hermes/config.yaml`, top-level `mcp_servers` key (YAML, `command` is a string, `args` a list):
+`~/.hermes/config.yaml`, top-level `mcp_servers` key (YAML, `command` is a string, `args` a list):
+
 ```yaml
 mcp_servers:
   olx:
@@ -80,6 +116,7 @@ hermes mcp add olx --command uvx --args olx-ua-mcp
 ```
 
 After editing `config.yaml` by hand, run `/reload mcp` inside a live Hermes session (or restart `hermes chat`) to register the server.
+</details>
 
 Running straight from a local clone instead of PyPI: replace `uvx olx-ua-mcp`
 with `uv run --directory /path/to/olx-mcp olx-mcp`.
