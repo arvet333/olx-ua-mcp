@@ -1,15 +1,27 @@
 # olx-mcp
 
-OLX.ua offers client: **library**, **CLI** and **MCP server**.
+OLX.ua offers client: **library**, **CLI** and **MCP server**. PyPI package: **`olx-ua-mcp`**.
 
 Primary backend is OLX's internal mobile REST API (rich JSON, one request = full ads);
 an HTML parser is the resilience fallback. No seller phones are ever fetched.
 
-## Quick start
+## Install (end users)
+
+```shell
+uv tool install olx-ua-mcp      # or: pipx install olx-ua-mcp
+olx search "монітор LCD" --limit 10
+```
+
+MCP clients need no install at all — `uvx olx-ua-mcp` fetches and runs the server
+in one shot (configs below).
+
+Until v0.1.0 lands on PyPI, use the git form instead: `uvx --from git+https://github.com/OWNER/olx-mcp olx-ua-mcp`.
+
+## Development
 
 ```shell
 uv sync --dev
-uv run pytest            # 35 offline tests, no network
+uv run pytest            # 36 offline tests, no network (CI: Python 3.10–3.14)
 uv run olx search "монітор LCD" --limit 10 --json
 uv run olx ad 941340660
 uv run olx watch add gpu --query "rtx 3060" --city-id 268
@@ -17,9 +29,17 @@ uv run olx watch check gpu     # only never-seen ads (SQLite dedup)
 uv run python scripts/smoke_mcp.py
 ```
 
+Release: `git tag v0.1.0 && git push --tags` → GitHub Action builds with `uv build`, then:
+attaches sdist+wheel to the **GitHub Release** (install with
+`uv tool install "olx-ua-mcp @ https://github.com/OWNER/olx-mcp/releases/download/v0.1.0/olx_ua_mcp-0.1.0-py3-none-any.whl"`),
+and publishes to **PyPI** via [trusted publishing](https://docs.pypi.org/trusted-publishers/)
+(no token): create the `pypi` environment in repo settings and add a pending publisher
+for `olx-ua-mcp` on PyPI.
+
 ## MCP server
 
 stdio; tools: `olx_categories`, `olx_search`, `olx_ad`, `olx_watch_add`, `olx_watch_check`, `olx_watch_list`.
+Requires [uv](https://docs.astral.sh/uv/); first run downloads the package, then it is cached.
 
 OpenCode (`~/.config/opencode/opencode.json`):
 ```json
@@ -27,7 +47,7 @@ OpenCode (`~/.config/opencode/opencode.json`):
   "mcp": {
     "olx": {
       "type": "local",
-      "command": ["uv", "run", "--directory", "/home/eslua/Projects/olx-mcp", "olx-mcp"],
+      "command": ["uvx", "olx-ua-mcp"],
       "enabled": true
     }
   }
@@ -36,8 +56,30 @@ OpenCode (`~/.config/opencode/opencode.json`):
 
 Claude Desktop (`claude_desktop_config.json`):
 ```json
-{ "mcpServers": { "olx": { "command": "uv", "args": ["run", "--directory", "/path/to/olx-mcp", "olx-mcp"] } } }
+{ "mcpServers": { "olx": { "command": "uvx", "args": ["olx-ua-mcp"] } } }
 ```
+
+Hermes Agent (Nous Research) — `~/.hermes/config.yaml`, top-level `mcp_servers` key (YAML, `command` is a string, `args` a list):
+```yaml
+mcp_servers:
+  olx:
+    command: "uvx"
+    args: ["olx-ua-mcp"]
+    enabled: true
+    tools:
+      include: [olx_categories, olx_search, olx_ad, olx_watch_add, olx_watch_check, olx_watch_list]
+```
+
+Or add it from the shell (`--args` must come last), then pick the tools interactively:
+
+```shell
+hermes mcp add olx --command uvx --args olx-ua-mcp
+```
+
+After editing `config.yaml` by hand, run `/reload mcp` inside a live Hermes session (or restart `hermes chat`) to register the server.
+
+Running straight from a local clone instead of PyPI: replace `uvx olx-ua-mcp`
+with `uv run --directory /path/to/olx-mcp olx-mcp`.
 
 ## API notes (verified 2026-12)
 - `GET /api/v1/offers` + `GET /api/v1/offers/<id>` with headers `X-Sitecode: olxua`, `Version: v1.21`.
@@ -57,7 +99,7 @@ src/olxscraper/
   store.py       SQLite: seen-ads dedup + saved watches
   service.py     facade shared by CLI and MCP
   cli.py         `olx` command
-  mcp_server.py  `olx-mcp` command (mcp SDK 2.x MCPServer)
+  mcp_server.py  `olx-mcp` / `olx-ua-mcp` commands (mcp SDK 2.x MCPServer)
 ```
 
 ## Status / limitations
