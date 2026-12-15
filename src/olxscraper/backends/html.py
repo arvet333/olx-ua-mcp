@@ -53,11 +53,11 @@ class HtmlBackend:
     def _search_url(self, filters: SearchFilters) -> str:
         from urllib.parse import quote
         if filters.query:
-            return f"{self.cfg.base_url}/uk/search/?search%5Bquery%5D={quote(filters.query)}"
+            # verified live 2026-12-15: /uk/list/q-<query>/ serves server-side l-cards;
+            # /uk/search/?search[query]= renders JS-only and yields 0 cards
+            return f"{self.cfg.base_url}/uk/list/q-{quote(filters.query)}/"
         if filters.category_id:
-            # best effort: category slug unknown here; OLX accepts numeric via id path is unreliable —
-            # the HTML fallback is intended for queries, not deep category browse.
-            return f"{self.cfg.base_url}/uk/search/?search%5Bcategory_id%5D={filters.category_id}"
+            return f"{self.cfg.base_url}/uk/list/?search%5Bcategory_id%5D={filters.category_id}"
         return self.cfg.base_url + "/uk/"
 
     async def search(self, filters: SearchFilters, max_ads: int) -> list[AdSummary]:  # type: ignore[override]

@@ -56,11 +56,12 @@ async def _run(args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="olx", description="OLX.ua client")
-    p.add_argument("--db", default=None, help="sqlite path (default ~/.local/share/olx-mcp/olx.sqlite3)")
-    p.add_argument("--json", action="store_true")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--db", default=None, help="sqlite path (default ~/.local/share/olx-mcp/olx.sqlite3)")
+    common.add_argument("--json", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("categories")
+    sub.add_parser("categories", parents=[common])
 
     def add_filters(sp):
         sp.add_argument("--category", type=int)
@@ -69,15 +70,15 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--price-to", type=float)
         sp.add_argument("--limit", type=int, default=40)
 
-    sp = sub.add_parser("search")
+    sp = sub.add_parser("search", parents=[common])
     sp.add_argument("query")
     sp.add_argument("--sort")
     add_filters(sp)
 
-    sp = sub.add_parser("ad")
+    sp = sub.add_parser("ad", parents=[common])
     sp.add_argument("id_or_url")
 
-    sp = sub.add_parser("watch")
+    sp = sub.add_parser("watch", parents=[common])
     sp.add_argument("watch_cmd", choices=["add", "list", "check"])
     sp.add_argument("name")
     sp.add_argument("--query")

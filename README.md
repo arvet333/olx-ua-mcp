@@ -43,7 +43,9 @@ Claude Desktop (`claude_desktop_config.json`):
 - `GET /api/v1/offers` + `GET /api/v1/offers/<id>` with headers `X-Sitecode: olxua`, `Version: v1.21`.
 - Filter params are NOT wrapped in `search[...]` — the wrapped form is silently ignored.
 - `city_id` works; pagination by `offset` (links.next hrefs are signed/short-lived — do not chase them).
-- OLX rate-limits bursts with HTTP 403; the client backs off (retry + TTL cache + 1.2s min spacing).
+- Rate limiting: OLX publishes no docs/headers (no Retry-After / X-RateLimit-*). Empirically
+  (2026-12-15): ~15-20 rapid requests within 30 min trigger an IP-level 403 lasting ~30 min.
+  Client defense: 1.2s min spacing, TTL cache 10 min, retry ONLY on 429/5xx (403 never retried).
 
 ## Layout
 ```
