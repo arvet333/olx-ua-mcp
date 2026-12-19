@@ -5,8 +5,9 @@ import re
 from pathlib import Path
 
 from .backends.base import BlockedError, NotFoundError, OlxError
-from .backends.html import HtmlBackend
+from .backends.html import HtmlBackend, html_routes
 from .backends.rest import RestClient
+from .backends.transport import HttpxTransport, build_transport
 from .config import Config
 from .models import AdFull, AdSummary, Category, SearchFilters
 from .policy import RateLimiter, RetryTransport, TTLCache
@@ -31,9 +32,26 @@ class OlxService:
         self.store = Store(db_path if db_path is not None else _DEFAULT_DB)
         self.limiter = RateLimiter(self.cfg.rate_interval_s)
         self.retry = RetryTransport(is_transient=_is_transient)
-        self.rest = RestClient(self.cfg, client=http_client, limiter=self.limiter)
-        self.html = HtmlBackend(self.cfg, client=http_client)
+        if http_client is None:
+            # one httpx connection pool and one rate limiter shared by both chains:
+            # a chain may fire several requests per logical call, and each hop is a
+            # request OLX sees.
+            self.http_route = HttpxTransport(self.cfg)
+            self.rest = RestClient(self.cfg, limiter=self.limiter, transport=build_transport(
+                self.cfg, before_route=self.limiter.acquire, http_route=self.http_route))
+            self.html = HtmlBackend(self.cfg, transport=build_transport(
+                self.cfg, names=html_routes(self.cfg), before_route=self.limiter.acquire,
+                http_route=self.http_route))
+        else:  # tests inject a mock httpx client — no transport chain at all
+            self.http_route = None
+            self.rest = RestClient(self.cfg, client=http_client, limiter=self.limiter)
+            self.html = HtmlBackend(self.cfg, client=http_client)
         self._cache = TTLCache(self.cfg.cache_ttl_s)
+
+    async def aclose(self) -> None:
+        """Release the httpx pool created for the route chain (if any)."""
+        if self.http_route is not None:
+            await self.http_route.aclose()
 
     # ---- search ---------------------------------------------------------
     def _clamp(self, max_ads: int | None) -> int:
