@@ -1,4 +1,5 @@
 import json
+import shutil
 
 import pytest
 from conftest import load
@@ -10,8 +11,10 @@ from olxscraper.backends.transport import (
     ChainedTransport,
     CurlTransport,
     HttpResult,
+    HttpxTransport,
     JinaTransport,
     TransportFailure,
+    _curl_args,
     build_transport,
     extract_jina_json,
 )
@@ -72,6 +75,33 @@ async def test_curl_route_rejects_non_json_when_json_expected():
     with pytest.raises(TransportFailure):
         await t.fetch("https://www.olx.ua/api/v1/offers", None, {}, expect_json=True)
     assert t.name == "curl"
+
+
+def test_curl_argv_never_wears_a_browser_ua():
+    # OLX 403s a browser UA off curl's TLS stack on /api/v1/offers/<id> (200 with curl's own)
+    cfg = Config(curl_user_agent=None)
+    args = _curl_args("https://www.olx.ua/api/v1/offers/916939581", cfg.headers, cfg, "/tmp/b")
+    assert "-A" not in args and "User-Agent" not in " ".join(args)
+    assert all("Mozilla" not in a for a in args)
+    assert "--http1.1" not in args
+    assert args[-1] == "https://www.olx.ua/api/v1/offers/916939581"  # URL after the flags
+
+
+def test_curl_argv_forwards_api_headers_and_an_opt_in_ua():
+    args = _curl_args("https://x/y", Config().headers, Config(), "/tmp/b")
+    assert "X-Sitecode: olxua" in args and "Version: v1.21" in args
+    cfg = Config(curl_user_agent="curl/8.0")
+    args = _curl_args("https://x/y", cfg.headers, cfg, "/tmp/b")
+    assert args[args.index("-A") + 1] == "curl/8.0"
+    assert not any(a.startswith("User-Agent:") for a in args)
+
+
+def test_curl_argv_bounds_the_wait():
+    args = _curl_args("https://x/y", {}, Config(timeout_s=5), "/tmp/b")
+    assert args[args.index("--max-time") + 1] == "5"
+    assert args[args.index("--connect-timeout") + 1] == "5"
+    args = _curl_args("https://x/y", {}, Config(timeout_s=45), "/tmp/b")
+    assert args[args.index("--connect-timeout") + 1] == "10"
 
 
 # --------------------------------------------------------------------------- #
@@ -142,10 +172,10 @@ async def test_chain_returns_404_without_trying_next_route():
 # wiring: config -> service -> rest/html
 # --------------------------------------------------------------------------- #
 
-def test_build_transport_defaults_to_curl_then_jina(monkeypatch):
+def test_build_transport_defaults_to_curl_then_httpx_then_jina(monkeypatch):
     monkeypatch.delenv("OLX_TRANSPORT_CHAIN", raising=False)
     t = build_transport(Config())
-    assert isinstance(t, ChainedTransport) and t.route_names == ["curl", "jina"]
+    assert isinstance(t, ChainedTransport) and t.route_names == ["curl", "httpx", "jina"]
 
 
 def test_build_transport_honours_env_override(monkeypatch):
@@ -154,10 +184,34 @@ def test_build_transport_honours_env_override(monkeypatch):
     assert not isinstance(t, ChainedTransport) and t.name == "httpx"
 
 
-def test_html_routes_skip_reader_proxy():
-    cfg = Config(transport_chain=("curl", "jina"))
-    assert html_routes(cfg) == ("curl",)
+def test_build_transport_shares_one_httpx_pool(monkeypatch):
+    monkeypatch.delenv("OLX_TRANSPORT_CHAIN", raising=False)
+    shared = HttpxTransport(Config())
+    rest = build_transport(Config())
+    html = build_transport(Config(), names=html_routes(Config()), http_route=shared)
+    assert isinstance(rest, ChainedTransport)
+    assert shared not in rest.links          # separate instance unless asked for
+    assert shared in html.links              # one pool reused across chains
+
+
+def test_html_routes_drop_the_proxy_but_keep_the_plain_client():
+    assert html_routes(Config(transport_chain=("curl", "jina"))) == ("curl", "httpx")
     assert html_routes(Config(transport_chain=("jina",))) == ("httpx",)
+    assert html_routes(Config(transport_chain=("httpx", "curl"))) == ("httpx", "curl")
+
+
+async def test_chain_uses_the_rate_limiter_between_hops():
+    hops: list[int] = []
+
+    async def before_route() -> None:
+        hops.append(1)
+
+    chain = ChainedTransport([FakeRoute("curl", HttpResult(403, "")),
+                              FakeRoute("httpx", HttpResult(200, "{}"))],
+                             before_route=before_route)
+    res = await chain.fetch("https://www.olx.ua/api/v1/offers", None, {})
+    assert res.status_code == 200
+    assert len(hops) == 1  # hop 1 is already paid for by RestClient's acquire
 
 
 async def test_rest_client_reads_through_transport_and_reports_block_status():
@@ -187,3 +241,79 @@ async def test_html_backend_uses_transport_chain():
     ads = await hb.search(SearchFilters(query="x"), 5)
     assert len(ads) == 1 and ads[0].id == 1234567
     assert route.calls[0]["url"].endswith("/uk/list/q-x/")
+
+
+# --------------------------------------------------------------------------- #
+# the routes executed for real, against a local server (no OLX, no internet)
+# --------------------------------------------------------------------------- #
+
+@pytest.fixture
+def local_server():
+    """Serves /ok -> 200 JSON, anything else -> 403; records the UA it received."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    seen: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("User-Agent", ""))
+            ok = self.path.startswith("/ok")
+            body = b'{"data": []}' if ok else b"Request blocked"
+            self.send_response(200 if ok else 403)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):  # keep pytest output clean
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", seen
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.skipif(shutil.which("curl") is None, reason="needs a system curl")
+async def test_real_curl_route_reads_status_and_body(local_server):
+    base, seen = local_server
+    res = await CurlTransport(Config(curl_user_agent=None)).fetch(f"{base}/ok", {"q": "x"})
+    assert res.status_code == 200 and res.via == "curl"
+    assert res.json() == {"data": []}
+    assert seen[-1].startswith("curl/")  # curl's own UA — the one OLX accepts
+    blocked = await CurlTransport(Config()).fetch(f"{base}/nope")
+    assert blocked.status_code == 403
+
+
+@pytest.mark.skipif(shutil.which("curl") is None, reason="needs a system curl")
+async def test_curl_route_reports_a_missing_binary_as_a_route_failure(local_server):
+    base, _ = local_server
+    t = CurlTransport(Config(curl_path="definitely-not-curl"))
+    with pytest.raises(TransportFailure) as ei:
+        await t.fetch(f"{base}/ok")
+    assert "not found" in str(ei.value)
+
+
+async def test_html_chain_survives_a_host_without_curl(local_server):
+    """The fallback used to work on plain httpx — dropping curl must not drop HTML."""
+    base, _ = local_server
+    cfg = Config(curl_path="definitely-not-curl")
+    chain = build_transport(cfg, names=html_routes(cfg))
+    res = await chain.fetch(f"{base}/ok")
+    assert res.via == "httpx" and res.status_code == 200
+
+
+async def test_httpx_route_reuses_one_client(local_server):
+    base, seen = local_server
+    route = HttpxTransport(Config())
+    await route.fetch(f"{base}/ok")
+    await route.fetch(f"{base}/ok")
+    client = route._client
+    assert client is not None
+    await route.aclose()
+    assert route._client is None
+    assert len(seen) == 2  # both requests went out

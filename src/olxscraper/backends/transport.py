@@ -2,26 +2,30 @@
 
 Why this module exists
 ----------------------
-OLX.ua sits behind a bot filter that fingerprints the TLS handshake, not the
-source IP. Verified 2026-12 from a datacenter host:
+OLX.ua sits behind a bot filter that checks whether the client *looks consistent*:
+the TLS/ALPN stack and the User-Agent have to belong to the same program. Verified
+2026-12 from a datacenter host, same URL, same IP:
 
-* ``GET https://www.olx.ua/api/v1/offers?query=...`` -> **200** with system
-  ``curl`` (HTTP/2), and **403** ``Request blocked`` (919 B) from Python's ssl
-  stack -- ``httpx``, ``urllib``, ``requests`` alike, even with ``http2=True``;
-* ``curl --http1.1`` on the same URL -> **403**, so the subprocess call must
-  keep curl's default ALPN (do not pass ``--http1.1``).
+* ``httpx``, ``urllib``, ``requests`` -> **403** ``Request blocked`` (919 B) with
+  every header combination tried, even with ``http2=True``;
+* system ``curl`` (HTTP/2 by default) -> **200**;
+* ``curl --http1.1`` -> **403**, so the subprocess call must keep curl's default ALPN;
+* ``curl -A 'Mozilla/5.0 … Chrome/125'`` -> **403 on ``/api/v1/offers/<id>``** while the
+  same call with curl's own UA returns **200**. The search endpoint tolerates the
+  mismatch, the detail endpoint does not — so the curl route must not wear a browser UA.
 
-Consequences for the client: plain ``httpx`` hits 403 on the very first
-request, ``OlxService`` then silently falls back to the HTML parser and returns
-degraded ads (``id=0``, no numeric price, date glued to the city name, watch
-dedup broken). So the primary route is a ``curl`` subprocess; when OLX does
-rate-limit *that* (IP-level 403/429 after a burst), the request is retried
-through the r.jina.ai reader proxy, which answers from its own egress IP.
-``expect_json=True`` makes a route validate the body, so an interstitial page
-counts as a failure and the chain moves on instead of returning junk.
+Consequences for the client: plain ``httpx`` hits 403 on the very first request,
+``OlxService`` then silently falls back to the HTML parser and returns degraded ads
+(``id=0``, no numeric price, date glued to the city name, watch dedup broken). So the
+primary route is a ``curl`` subprocess with curl's own UA; ``httpx`` stays as the second
+route (it is the right choice on a residential IP and keeps the library working where no
+curl binary exists), and the r.jina.ai reader proxy is the last resort when OLX
+rate-limits *this* IP — it answers from its own egress IP, at the cost of sending the
+URL to a third party. ``expect_json=True`` makes a route validate the body, so an
+interstitial page counts as a failure and the chain moves on instead of returning junk.
 
 The chain order is set by ``Config.transport_chain`` (env
-``OLX_TRANSPORT_CHAIN=curl,jina`` or ``httpx`` for a plain client).
+``OLX_TRANSPORT_CHAIN=curl,httpx,jina``).
 """
 from __future__ import annotations
 
@@ -81,20 +85,33 @@ def _read_text(path: str) -> str:
         return fh.read()
 
 
+def _curl_args(url: str, headers: dict, cfg, body_path: str) -> list[str]:
+    """curl argv for one request (no shell — passed to ``exec``, not to ``sh -c``).
+
+    ``-A`` is deliberately absent: OLX 403s a browser User-Agent coming off curl's TLS
+    stack on ``/api/v1/offers/<id>`` (200 with curl's own UA). Only the API headers are
+    forwarded. Likewise no ``--http1.1`` — that ALPN gets 403 everywhere.
+    """
+    args = [
+        cfg.curl_path, "-sS", "--compressed", "-L",
+        "--connect-timeout", f"{min(10.0, cfg.timeout_s):g}",
+        "--max-time", f"{cfg.timeout_s:g}",
+        "-o", body_path, "-w", "%{http_code}",
+    ]
+    if cfg.curl_user_agent:
+        args += ["-A", cfg.curl_user_agent]
+    for key, value in headers.items():
+        if key.lower() == "user-agent":
+            continue  # curl's own UA unless curl_user_agent says otherwise
+        args += ["-H", f"{key}: {value}"]
+    args.append(url)
+    return args
+
+
 async def _run_curl(url: str, headers: dict, cfg) -> HttpResult:
     with tempfile.TemporaryDirectory(prefix="olx-curl-") as td:
         body_path = os.path.join(td, "body")
-        args = [
-            cfg.curl_path, "-sS", "--compressed", "-L",
-            "--max-time", f"{cfg.timeout_s:g}",
-            "-A", headers.get("User-Agent", cfg.user_agent),
-            "-o", body_path, "-w", "%{http_code}",
-        ]
-        for key, value in headers.items():
-            if key.lower() == "user-agent":
-                continue  # already passed via -A
-            args += ["-H", f"{key}: {value}"]
-        args.append(url)
+        args = _curl_args(url, headers, cfg, body_path)
         try:
             proc = await asyncio.create_subprocess_exec(
                 *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -114,8 +131,8 @@ async def _run_curl(url: str, headers: dict, cfg) -> HttpResult:
 
 
 class CurlTransport:
-    """Shell out to system curl (HTTP/2 by default). ``runner`` is injectable
-    for offline tests."""
+    """Shell out to system curl (curl's own UA, HTTP/2 by default). ``runner`` is
+    injectable for offline tests."""
 
     name = "curl"
 
@@ -133,7 +150,7 @@ class CurlTransport:
 
 
 # --------------------------------------------------------------------------- #
-# r.jina.ai reader proxy (second route, different egress IP)
+# r.jina.ai reader proxy (last resort: different egress IP, third-party hop)
 # --------------------------------------------------------------------------- #
 
 def extract_jina_json(text: str) -> Any | None:
@@ -177,7 +194,7 @@ class JinaTransport:
                     headers: dict | None = None, *,
                     expect_json: bool = False) -> HttpResult:
         target = f"{self.cfg.jina_base.rstrip('/')}/{_full_url(url, params)}"
-        # the proxy sets its own headers; forwarding X-Sitecode/Version is harmless
+        # the proxy fetches with its own client; only the API headers are forwarded
         res = await self._runner(target, headers or self.cfg.headers, self.cfg)
         if res.status_code != 200:
             raise TransportFailure(f"jina: HTTP {res.status_code}", status=res.status_code)
@@ -191,29 +208,42 @@ class JinaTransport:
 
 
 # --------------------------------------------------------------------------- #
-# plain httpx (kept for residential IPs and for tests injecting a mock client)
+# plain httpx (residential IPs, and hosts with no curl binary)
 # --------------------------------------------------------------------------- #
 
 class HttpxTransport:
+    """One lazily created ``httpx.AsyncClient`` per route instance — connection reuse,
+    like the client ``RestClient`` used to hold itself."""
+
     name = "httpx"
 
     def __init__(self, cfg, client=None):
         self.cfg = cfg
         self._client = client
+        self._owns_client = False
+
+    async def _client_or_new(self):
+        if self._client is None:
+            import httpx
+            self._client = httpx.AsyncClient(timeout=self.cfg.timeout_s)
+            self._owns_client = True
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and self._owns_client:
+            await self._client.aclose()
+            self._client = None
+            self._owns_client = False
 
     async def fetch(self, url: str, params: dict | None = None,
                     headers: dict | None = None, *,
                     expect_json: bool = False) -> HttpResult:
         import httpx
-        own = self._client is None
-        client = self._client or httpx.AsyncClient(timeout=self.cfg.timeout_s)
+        client = await self._client_or_new()
         try:
             resp = await client.get(url, params=params, headers=headers or self.cfg.headers)
         except httpx.TransportError as exc:
             raise TransportFailure(f"httpx: {exc}", status=0) from exc
-        finally:
-            if own:
-                await client.aclose()
         res = HttpResult(resp.status_code, resp.text, via="httpx")
         if expect_json and res.status_code == 200:
             _require_json(res, self.name)
@@ -234,19 +264,30 @@ def _require_json(res: HttpResult, route: str) -> None:
 class ChainedTransport:
     """Try routes in order; move on when a route is refused (401/403/429),
     errors out (5xx, network, non-JSON body) . 404 and other 4xx are real
-    answers and are returned as-is."""
+    answers and are returned as-is.
+
+    ``before_route`` (e.g. ``RateLimiter.acquire``) is awaited before every hop
+    after the first: one logical call may become N requests to OLX, and the
+    politeness budget has to pay for each of them."""
 
     name = "chain"
 
-    def __init__(self, links: list[Transport]):
+    def __init__(self, links: list[Transport], before_route=None):
         self.links = list(links)
+        self._before_route = before_route
+
+    async def _next_hop(self) -> None:
+        if self._before_route is not None:
+            await self._before_route()
 
     async def fetch(self, url: str, params: dict | None = None,
                     headers: dict | None = None, *,
                     expect_json: bool = False) -> HttpResult:
         failures: list[str] = []
         last_status: int | None = None
-        for link in self.links:
+        for index, link in enumerate(self.links):
+            if index:
+                await self._next_hop()
             try:
                 res = await link.fetch(url, params, headers, expect_json=expect_json)
             except TransportFailure as exc:
@@ -263,16 +304,23 @@ class ChainedTransport:
         # every route's verdict in one line: "all routes failed: curl: HTTP 403; jina: ..."
         raise TransportFailure("all routes failed: " + "; ".join(failures), status=last_status)
 
+    async def aclose(self) -> None:
+        for link in self.links:
+            close = getattr(link, "aclose", None)
+            if close is not None:
+                await close()
+
     @property
     def route_names(self) -> list[str]:
         return [getattr(link, "name", "?") for link in self.links]
 
 
 def build_transport(cfg, names: tuple[str, ...] | list[str] | None = None,
-                    http_client=None) -> Transport:
+                    http_client=None, before_route=None, http_route=None) -> Transport:
     """Instantiate the configured routes. ``names`` overrides ``cfg.transport_chain``
     (the HTML backend drops ``jina``: the proxy returns markdown, which the
-    BeautifulSoup scrapers cannot read)."""
+    BeautifulSoup scrapers cannot read). ``before_route`` rate-limits every extra hop,
+    ``http_route`` shares one httpx connection pool between two chains."""
     order = list(names if names is not None else cfg.transport_chain)
     if http_client is not None:
         return HttpxTransport(cfg, client=http_client)
@@ -286,9 +334,9 @@ def build_transport(cfg, names: tuple[str, ...] | list[str] | None = None,
         elif key == "jina":
             links.append(JinaTransport(cfg))
         elif key == "httpx":
-            links.append(HttpxTransport(cfg))
+            links.append(http_route if http_route is not None else HttpxTransport(cfg))
         else:
             raise ValueError(f"unknown transport {name!r} (use curl|jina|httpx)")
     if not links:
-        links.append(HttpxTransport(cfg))
-    return links[0] if len(links) == 1 else ChainedTransport(links)
+        links.append(http_route if http_route is not None else HttpxTransport(cfg))
+    return links[0] if len(links) == 1 else ChainedTransport(links, before_route=before_route)

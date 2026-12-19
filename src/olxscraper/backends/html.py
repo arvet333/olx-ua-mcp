@@ -19,10 +19,13 @@ _ID_URL_RE = re.compile(r"-ID(\w+)\.html")
 
 
 def html_routes(cfg: Config) -> tuple[str, ...]:
-    """Routes usable for HTML scraping: every configured one except the reader
-    proxy (it returns markdown, which the bs4 selectors cannot read)."""
-    routes = tuple(n for n in cfg.transport_chain if n.strip().lower() != "jina")
-    return routes or ("httpx",)
+    """Routes usable for HTML scraping: every configured one except the reader proxy
+    (it returns markdown, which the bs4 selectors cannot read). ``httpx`` is always
+    kept as the last one — it is the route that works when no curl binary is around."""
+    routes = [n for n in cfg.transport_chain if n.strip().lower() != "jina"]
+    if "httpx" not in routes:
+        routes.append("httpx")
+    return tuple(routes)
 
 
 class HtmlBackend:
